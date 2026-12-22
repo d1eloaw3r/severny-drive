@@ -1,0 +1,51 @@
+Local prototype only. Redistribution and commercial use not cleared.
+BMW E38 — Nyaosu — https://downloadfree3d.com/3d-models/vehicles/car/bmw-e38/
+Converted from FBX, removed interior, adapted wheels, glass, lamps and materials, reduced parked mesh.
+VAZ 2101 — panderlaike_design — https://downloadfree3d.com/3d-models/vehicles/car/lada-vaz-2101/
+Converted from FBX, simplified geometry and replaced materials.
+Mercedes Class G 500 — DMI — https://downloadfree3d.com/3d-models/vehicles/car/mercedes-benz-g500/
+Converted from LWO, simplified geometry and replaced materials. Private use only. See cars/G500-readme.txt.
+VAZ 2107 — angry godot — https://downloadfree3d.com/3d-models/vehicles/car/vaz-2107-2/ — optimized maps, simplified interior, modified trim. Local prototype only.
+
+Drive 42 audio. Edited, filtered, re-pitched, layered and looped from these Freesound recordings.
+Licenses below apply to the individual recordings. Other sound layers are synthesized.
+
+Freesound - Car, BMW M6, Start, Idle, Accelerate by Kinoton
+https://freesound.org/people/Kinoton/sounds/478597/
+http://creativecommons.org/publicdomain/zero/1.0/
+
+Freesound - V8 Lotus_Sports Car Auto Engine Revs.wav by jimmygu3
+https://freesound.org/people/jimmygu3/sounds/369486/
+https://creativecommons.org/licenses/by/4.0/
+
+Freesound - forest light wind through bare trees winter GREAT FOR FALLING SNOW.flac by kyles
+https://freesound.org/people/kyles/sounds/637566/
+http://creativecommons.org/publicdomain/zero/1.0/
+
+Freesound - Ambience suburban night distant-traffic air some light movement by JaimeLopes
+https://freesound.org/people/JaimeLopes/sounds/591105/
+https://creativecommons.org/licenses/by/4.0/
+
+Freesound - Car rolling on asphalt .wav by orlandorizo
+https://freesound.org/people/orlandorizo/sounds/591079/
+http://creativecommons.org/publicdomain/zero/1.0/
+
+Freesound - Passing Car (Wet road) by Breviceps
+https://freesound.org/people/Breviceps/sounds/462862/
+http://creativecommons.org/publicdomain/zero/1.0/
+
+Freesound - footsteps boots deep snow walk slow crunchy squeaky.flac by kyles
+https://freesound.org/people/kyles/sounds/452489/
+http://creativecommons.org/publicdomain/zero/1.0/
+
+Freesound - Tire.ogg by egomassive
+https://freesound.org/people/egomassive/sounds/536769/
+http://creativecommons.org/publicdomain/zero/1.0/
+
+Freesound - Metal Hit 2  by dslrguide
+https://freesound.org/people/dslrguide/sounds/321482/
+http://creativecommons.org/publicdomain/zero/1.0/
+
+Freesound - Collision by qubodup
+https://freesound.org/people/qubodup/sounds/332058/
+http://creativecommons.org/publicdomain/zero/1.0/
