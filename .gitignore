@@ -16,6 +16,11 @@ export_credentials.cfg
 /runtime-*.exe
 /Night-run.mp4
 /Night-run.mp3
+# Local soundtrack supplied by the player
+/audio/cabin-radio.ogg
+/audio/cabin-radio.ogg.import
+/audio/story-radio.ogg
+/audio/story-radio.ogg.import
 *.avi
 /captures/
 

@@ -1,4 +1,5 @@
 extends Node3D
+signal menu_requested
 var car=RigidBody3D.new()
 var body:Node3D
 var cam=Camera3D.new()
@@ -192,7 +193,8 @@ func update_plume(dt,pose,v):
 		var side=2.*i-1.
 		var hub=pose*Vector3(.79*side,0.,1.465)
 		hub.y=.125
-		var strength=pow(smoothstep(.10,.99,smoke_power[i]),1.45)*(.018+.16*smoothstep(4.,9.,v.length())+.822*smoothstep(9.,15.,v.length()))
+		var spray_speed=max(v.length(),abs(rear_spin[i])*TYRE*.59)
+		var strength=pow(smoothstep(.10,.99,smoke_power[i]),1.45)*(.018+.16*smoothstep(4.,9.,spray_speed)+.822*smoothstep(9.,15.,spray_speed))
 		if last_hub[i].distance_to(hub)>4.: last_hub[i]=hub
 		if strength>.005:
 			var interval=1./(14.+strength*15.)
@@ -1226,8 +1228,8 @@ func label_at(x,y,size):
 const GEARS=[0.,3.83,2.2,1.52,1.0,.81,-3.48]
 const FINAL=3.73
 const TYRE=.317
-const J_ENGINE=.255
-const J_WHEEL=1.48
+const J_ENGINE=.38
+const J_WHEEL=1.72
 const RPM_FACTOR=60./TAU
 var gear=0
 var engine=880./RPM_FACTOR
@@ -1256,7 +1258,7 @@ func toggle_ignition():
 
 var clutch=1.
 var rear_spin=[0.,0.]
-var load_acc=0.
+var rear_speed=[0.,0.]
 var shift_time=0.
 var message=""
 var timeout=0.
@@ -1295,32 +1297,37 @@ func start_motor(pedal):
 	timeout=0.
 
 func torque_curve(revs):
-	var pts=[122.,164.,199.,218.,226.,219.,199.,154.]
+	var pts=[160.,238.,305.,356.,382.,365.,319.,214.]
 	var k=clamp(revs*.001,0.,6.999)
 	return lerp(pts[int(k)],pts[int(k)+1],k-int(k))
 
-func drivetrain(dt,gas,pedal,brake,hand,u,limits):
+func drivetrain(dt,gas,pedal,brake,hand,u,limits,feed):
 	shift_time=max(0.,shift_time-dt)
 	if shift_time==0. and gear_pending!=0:
 		gear=gear_pending
 		gear_pending=0
 	throttle=move_toward(throttle,gas,dt*(10. if gas<throttle else 5.))
-	clutch=move_toward(clutch,0. if pedal or shift_time>0 else 1.,dt*(14. if pedal else (2.1 if abs(u)<3 else 4.65)))
+	var engage_rate=5.8 if rev_launch>0. else (2.1 if abs(u)<3 else 4.65)
+	clutch=move_toward(clutch,0. if pedal or shift_time>0 else 1.,dt*(14. if pedal else engage_rate))
 	var ratio=GEARS[gear]*FINAL
 	var h=dt/10.
 	var result=[0.,0.]
 	for step in 10:
 		var revs=engine*RPM_FACTOR
-		var drag=13.+.007*revs
-		var idle=clamp((870.-revs)*.32+19.,0.,64.)
+		var drag=17.+.009*revs
+		var idle=clamp((870.-revs)*.4+25.,0.,85.)
 		var motor=0.
-		if running and revs<6550:
+		if revs>=6550.: fuel_cut=true
+		elif revs<6250.: fuel_cut=false
+		if running and not fuel_cut:
 			motor=max(idle,throttle*(torque_curve(revs)+drag))
 		engine=max(0.,engine+h*(motor-drag)/J_ENGINE)
 		var diff_speed=rear_spin[0]-rear_spin[1]
-		var lsd=clamp(diff_speed*11.,-115.,115.)
+		# Preload plus torque-sensitive locking. Leave the differential open enough to coast.
+		var lock=32.+clutch*throttle*min(315.,abs(ratio)*19.)
+		var lsd=clampf(diff_speed*22.,-lock,lock)
 		for i in 2:
-			var road=u+car.angular_velocity.y*(2*i-1)*.81
+			var road=rear_speed[i]
 			var spin=rear_spin[i]
 			var mismatch=spin*TYRE-road
 			var force=limits[i]*rubber(i+2,mismatch,road)
@@ -1330,13 +1337,15 @@ func drivetrain(dt,gas,pedal,brake,hand,u,limits):
 		# Impulse to match crank and gearbox input, bounded by clutch friction.
 		if ratio!=0 and clutch>0:
 			var mismatch=engine-ratio*(rear_spin[0]+rear_spin[1])*.5
-			var cap=325.*smoothstep(.19,.96,clutch)*h
+			var engagement=smoothstep(.15,.94,clutch)
+			if running and mismatch>0.: engagement*=smoothstep(665.,1080.,revs)
+			var cap=minf(feed if mismatch>0. else 475.,475.*engagement)*h
 			var impulse=clamp(mismatch/(1./J_ENGINE+ratio*ratio/(2.*J_WHEEL)),-cap,cap)
 			engine=max(0.,engine-impulse/J_ENGINE)
 			for i in 2: rear_spin[i]+=impulse*ratio*.5/J_WHEEL
 		if running and engine*RPM_FACTOR<430.:
 			running=false
-			warn_driver("Заглох • выжми Shift и нажми I")
+			warn_driver("Двигатель заглох • перезапуск")
 	rpm=engine*RPM_FACTOR
 	return result
 
@@ -1421,15 +1430,15 @@ func suspension(dt):
 			normals[k]=hit.normal
 			compression=hit.position.y+TYRE-mount.y
 			var rate=clamp((compression-travel[k])/dt,-3.,3.)
-			var spring=(REST+compression)*26683.
-			var damper=rate*(1850. if rate>0 else 2820.)
+			var spring=(REST+compression)*34000.
+			var damper=rate*(2280. if rate>0 else 3480.)
 			var stop=max(0.,compression-.074)*122000.
 			loads[k]=spring+damper+stop
 		travel[k]=compression
 		w.position.y=TYRE+clamp(compression,-DROOP,BUMP)
 	for k in 4:
 		if travel[k]<=-DROOP: continue
-		var bar=5400. if k<2 else 3550.
+		var bar=7200. if k<2 else 4920.
 		var antiroll=bar*(travel[k]-travel[k^1])
 		loads[k]=clamp(loads[k]+antiroll,0.,19000.)
 		car.apply_force(normals[k]*loads[k],hits[k]-car.position)
@@ -1483,50 +1492,46 @@ func weighted(c,wet,snow,slush,ice):
 	return wet+(snow-wet)*c.r+(slush-wet)*c.g+(ice-wet)*c.b
 
 func road_limit(_point,k):
-	var mu=weighted(contact[k],.644,.368,.26,.235)
-	return loads[k]*mu*clamp(1.08-loads[k]*.000024,.8,1.08)
+	var mu=weighted(contact[k],.772,.406,.288,.224)
+	return loads[k]*mu*clamp(1.095-loads[k]*.000022,.8,1.095)
 
 var slip_angle=[0.,0.,0.,0.]
+var lateral_speed=[0.,0.,0.,0.]
 var lateral_mu=[0.,0.,0.,0.]
 var front_angle=[0.,0.]
-var assist_on=true
-var drift_intent=false
-var drift_age=0.
+const CRAWL_SPEED=10./3.6
+var precision_steering=false
 var previous_hand=false
-var previous_power=0.
-var last_direction=0.
-var steering_time=0.
-var road_input=0.
-var course_rate=0.
-var previous_beta=0.
-var slide_turn=0.
-var tighten=0.
-var lift_time=0.
-var bite=0.
-var drift_blend=0.
+var fuel_cut=false
+var rev_launch=0.
 var hold=0.
 var gauge=false
-var slide_recovery=0.
 var drift_test=false
 var lateral_degrees=0.
 var previous_gear=0
 var probe=""
 func rubber(k,delta,speed):
 	var peak=weighted(contact[k],.135,.17,.20,.095)
-	var x=delta/max(.64,peak*abs(speed))
+	var scale=maxf(.64,peak*abs(speed))
+	var x=delta/scale
 	var fall=weighted(contact[k],.19,.12,.17,.33)
 	# A single slip vector consumes the friction budget. Ten wheel substeps per tick.
 	var y=slip_angle[k]/weighted(contact[k],.133,.15,.082,.095)
+	# A spinning or locked wheel scrubs along its actual contact velocity.
+	# Blend out elastic cornering stiffness as the tread breaks free.
+	y=lerpf(y,lateral_speed[k]/scale,smoothstep(1.4,4.,abs(delta)))
 	var r=max(.00001,sqrt(x*x+y*y))
-	var mu=sin(1.56*atan(1.59*r))*(1.-fall*smoothstep(1.,4.,r))
+	# Peak at unit combined slip, then converge to sliding friction.
+	var mu=sin(1.34*atan(2.36*r))*(1.-fall*smoothstep(1.,5.,r))
 	lateral_mu[k]-=.1*mu*y/r
 	return mu*x/r
 
 func brake_torque(k,spin,road,dt,braking):
-	if not braking:
+	if braking<=0.:
 		pressure[k]=0.
 		return 0.
-	var cap=1720. if k<2 else 1080.
+	var cap=braking*(2150. if k<2 else 1380.)
+	pressure[k]=minf(pressure[k],cap)
 	var target=weighted(contact[k],.135,.17,.20,.095)
 	var lock_ratio=(abs(road)-spin*sign(road)*TYRE)/max(abs(road),1.)
 	if abs(road)>1.1 and lock_ratio>target:
@@ -1556,10 +1561,6 @@ func reset():
 	eddies.resize(14)
 	eddies.fill(Vector4(0.,0.,-50.,0.))
 	wake_clock=0.
-	road_input=0.
-	course_rate=0.
-	previous_beta=0.
-	last_direction=0.
 	lens_velocity=Vector3.ZERO
 	last_velocity=Vector3.ZERO
 	shock_time=2.
@@ -1574,18 +1575,11 @@ func reset():
 	last_hub.fill(Vector3.ZERO)
 	if mark_map: marks.fill(Color.BLACK); changed=true
 	slip_angle.fill(0.)
-	slide_recovery=0.
+	lateral_speed.fill(0.)
 	hold=0.
-	drift_intent=false
-	drift_age=0.
 	previous_hand=false
-	previous_power=0.
-	steering_time=0.
-	slide_turn=0.
-	tighten=0.
-	lift_time=0.
-	bite=0.
-	drift_blend=0.
+	fuel_cut=false
+	rev_launch=0.
 	previous_gear=0
 	travel.fill(0.)
 	front_spin.fill(0.)
@@ -1606,7 +1600,6 @@ func reset():
 	set_lights(1 if running else 0)
 	rear_spin=[0.,0.]
 	clutch=0.
-	load_acc=0.
 	timeout=0.
 	car.transform=Transform3D(Basis.IDENTITY,Vector3(-10.5 if 'nearby' in probe else 0.,0,20))
 	if probe=='pole': car.position=Vector3(-5.65,0,20)
@@ -1671,8 +1664,8 @@ func _ready():
 	car.max_contacts_reported=8
 	car.center_of_mass_mode=RigidBody3D.CENTER_OF_MASS_MODE_CUSTOM
 	car.center_of_mass=CG
-	car.mass=1360
-	car.inertia=Vector3(2180,1960,635)
+	car.mass=1740
+	car.inertia=Vector3(2870,2780,790)
 	car.can_sleep=false
 	car.continuous_cd=true
 	car.linear_damp_mode=RigidBody3D.DAMP_MODE_REPLACE
@@ -1718,6 +1711,42 @@ func _ready():
 	add_child(soundscape)
 	soundscape.reset_car(self)
 
+func update_mirror_camera():
+	if not mirror_cam: return
+	var flip=Basis.from_scale(Vector3(1,-1,1))
+	mirror_cam.global_transform=Transform3D(flip*cam.basis*flip,flip*cam.position)
+	mirror_cam.fov=cam.fov
+	mirror_cam.near=cam.near
+	var ratio=get_viewport().get_visible_rect().size.aspect()
+	var size_px=Vector2i(roundi(414.*ratio),414)
+	if mirror_cam.get_viewport().size!=size_px: mirror_cam.get_viewport().size=size_px
+
+func prepare_courtyard_cut(progress: Callable):
+	cam.position=car.position+camera_arm*zoom*.58
+	cam.reset_physics_interpolation()
+	cam.make_current()
+	running=true
+	set_lights(1)
+	update_mirror_camera()
+	if weather: scatter_beams()
+	# Four probes at eight frames each, plus two frames for the main view.
+	const FRAMES=4*8+2
+	for i in FRAMES:
+		progress.call(float(i+1)/FRAMES)
+		await get_tree().process_frame
+	set_lights(0)
+	running=false
+
+func enter_from_courtyard():
+	# The starter and light switch already sounded in the courtyard.
+	ignition=true
+	start_motor(true)
+	set_lights(1)
+	rpm=engine*RPM_FACTOR
+	if soundscape:
+		soundscape.running=true
+		soundscape.old_lights=light_mode
+
 func apply_camera_look():
 	focus_age=1.0
 	focus_armed=true
@@ -1749,8 +1778,8 @@ func _input(e):
 			KEY_B: switch_lights(true)
 			KEY_T: gauge=not gauge
 			KEY_G:
-				assist_on=not assist_on
-				warn_driver("Контрруление включено" if assist_on else "Ручной руль")
+				precision_steering=not precision_steering
+				warn_driver("Плавный руль" if precision_steering else "Обычный руль")
 			KEY_TAB:
 				note.visible=not note.visible
 				markers.visible=note.visible and hud.visible
@@ -1767,7 +1796,10 @@ func _input(e):
 			KEY_R: reset()
 			KEY_C: zoom=.77 if zoom>.9 else 1.09
 			KEY_ESCAPE:
-				if soundscape: soundscape.shutdown()
+				if menu_requested.has_connections():
+					get_viewport().set_input_as_handled()
+					menu_requested.emit()
+				elif soundscape: soundscape.shutdown()
 				else: get_tree().quit()
 
 var shifting=0.
@@ -1775,16 +1807,40 @@ var next_gear=0
 var reverse_delay=0.
 var cooldown=0.
 
+# Keyboard rack: finite lock-to-lock time, self-centring and Ackermann angles.
+# Only the steering keys can command lock. G slows the rack for finer inputs.
+func steer_car(dt,turn,speed):
+	var lock=.62/(1.+.004*speed*speed)
+	var rate=2.4 if turn!=0. else 3.35
+	if turn!=0.:
+		# In a slide, unwind a little faster and give short corrections finer travel.
+		var scrub=absf((lateral_speed[2]+lateral_speed[3])*.5)
+		var slide=smoothstep(.7,2.2,scrub)
+		rate*=1.+slide*(.10 if steer*turn<0. else -.05)
+	if precision_steering: rate*=.58
+	steer=move_toward(steer,turn*lock,dt*rate)
+	for i in 2:
+		front_angle[i]=atan(tan(steer)/(1.+(i*2-1)*.85*tan(steer)/2.86))
+
+func _crawl_throttle(speed,feed):
+	# Creep through the clutch, then balance rolling resistance at 10 km/h.
+	var ratio=abs(GEARS[gear]*FINAL)
+	var drag=17.+.009*rpm
+	var accel=clampf(2.2*(CRAWL_SPEED-speed)+.18,-.75,1.35)
+	var torque=minf(car.mass*accel*TYRE/ratio,feed)
+	return clampf((torque+drag)/(torque_curve(rpm)+drag),0.,.32)
+
 func _physics_process(dt):
 	ticks+=1
 	var f=(-car.basis.z).slide(Vector3.UP).normalized()
 	var v=car.linear_velocity.slide(Vector3.UP)
 	var impulse=last_velocity-v
 	last_velocity=v
+	if soundscape and car.get_contact_count()>0:
+		soundscape.impact(impulse.length())
 	if impulse.length()>1.1 and car.get_contact_count()>0 and shock_time>.13:
 		shock=impulse.limit_length(12.)*.082
 		shock_time=0.
-		if soundscape: soundscape.impact(impulse.length())
 		if drift_test: print("impact ",impulse.length())
 	suspension(dt)
 	abs_active=false
@@ -1794,8 +1850,8 @@ func _physics_process(dt):
 	var turn=float(Input.is_physical_key_pressed(KEY_A))-float(Input.is_physical_key_pressed(KEY_D))
 	var hand=Input.is_physical_key_pressed(KEY_SPACE)
 	var back=Input.is_physical_key_pressed(KEY_S)
-	var fast=Input.is_physical_key_pressed(KEY_CTRL) or Input.is_physical_key_pressed(KEY_SHIFT)
-	var feather=Input.is_physical_key_pressed(KEY_X)
+	var fast=Input.is_physical_key_pressed(KEY_SHIFT)
+	var feather=Input.is_physical_key_pressed(KEY_CTRL) and gas>0.
 	if drift_test:
 		var t=ticks/120.
 		if ticks==1:
@@ -1847,9 +1903,9 @@ func _physics_process(dt):
 			hand=t>4.2 and t<4.48
 			if ticks%30==0: print("winter ",t," running ",running," load ",exhaust_load," smoke ",smoke_power," speed ",v.length()*3.6)
 		if probe=='snapcloud' and t>4.65: gas=0.; turn=0.; fast=false
-		if ticks%60==0: print(t, " rear ",roundi(rad_to_deg(atan2(v.dot(car.basis.x)+1.43*car.angular_velocity.y,max(2.,u))))," kmh ",roundi(v.length()*3.6)," yaw ",roundi(car.rotation_degrees.y)," angle ",roundi(lateral_degrees)," drift ",drift_intent," pos ",car.position.snapped(Vector3.ONE*.1))
+		if ticks%60==0: print(t, " rear ",roundi(rad_to_deg(atan2(v.dot(car.basis.x)+1.43*car.angular_velocity.y,max(2.,u))))," kmh ",roundi(v.length()*3.6)," yaw ",roundi(car.rotation_degrees.y)," angle ",roundi(lateral_degrees)," slip ",snapped(slip,.1)," pos ",car.position.snapped(Vector3.ONE*.1))
 		if ticks==720 and probe!="lights" and probe!="ignition" and probe!="snapcloud" and probe!="winter" and not "long" in probe: get_tree().quit()
-	if feather: gas=.31
+	if feather: fast=false
 	if test:
 		if ticks==1 and OS.get_cmdline_user_args().has("surface"): set_surface(int(OS.get_cmdline_user_args()[-1]))
 		gas=1. if ticks<535 or ticks>855 else 0.
@@ -1867,82 +1923,25 @@ func _physics_process(dt):
 			get_tree().quit()
 		measured=distance
 		previous_speed=u
-	var beta=atan2(v.dot(car.basis.x),max(2.,abs(u)))
+	var beta=atan2(v.dot(car.basis.x),-u if gear==-1 else u) if v.length()>.5 else 0.
 	lateral_degrees=rad_to_deg(beta)
 	timeout-=dt
-	var yaw=car.angular_velocity.y
-	var side_v=v.dot(f.cross(Vector3.UP))
-	var front_flow=atan2(side_v-1.43*yaw,max(2.,u))
-	var rear_flow=atan2(side_v+1.43*yaw,max(2.,u))
-	var limit=.59/(1.+abs(u)*.054)
-	# A throttle step only counts once steering has loaded the front axle.
-	steering_time=steering_time+dt if abs(turn)>.1 and last_direction*turn>0. else 0.
-	last_direction=turn
-	var power=0. if gas==0 else (.25 if feather else (1. if fast else .62))
-	course_rate=lerp(course_rate,clamp(yaw-(beta-previous_beta)/dt,-2.,2.),1.-exp(-dt*12.))
-	previous_beta=beta
-	var surge=power-previous_power>.32 and power>.5 and steering_time>.12 and abs(yaw)>.095
-	previous_power=power
-	var tug=hand and not previous_hand
-	if (tug or surge) and abs(turn)>.1 and u>4.7 and not back:
-		drift_intent=true
-		drift_age=0.
-		slide_turn=turn
-		bite=.16 if surge else 0.
-	previous_hand=hand
-	bite=max(0.,bite-dt)
-	lift_time=lift_time+dt if gas==0. else 0.
-	if drift_intent:
-		drift_age+=dt
-		if back or u<3.1 or (not hand and (lift_time>.38 or (drift_age>.55 and abs(beta)<.075 and abs(rear_flow)<.09 and turn*slide_turn<.1))):
-			drift_intent=false
-	drift_blend=move_toward(drift_blend,float(drift_intent),dt*(3.8 if drift_intent else 2.8))
-	slide_recovery=move_toward(slide_recovery,float(drift_intent),dt*(5. if drift_intent else 1.25))
 	var speed=v.length()
-
-
-	var available_g=0.
-	for k in 4: available_g+=road_limit(hits[k],k)/car.mass
-	tighten=move_toward(tighten,1. if drift_intent and feather else 0.,dt*4.)
-	# Front tyres follow the local velocity. Steering asks for lateral force.
-	var load_factor=smoothstep(3.,6.5,u)
-	var blend=smoothstep(.85,3.2,u) if assist_on else 0.
-	var grip_factor=smoothstep(.65,4.8,available_g)
-	var rate=lerp(speed*.125,min(speed*.36,min(12./max(6.,speed),1.18)),load_factor)
-	var attack=smoothstep(.05,.4,steering_time)
-	var hairpin=smoothstep(1.18,1.76,steering_time)*smoothstep(4.,5.8,speed)
-	road_input=move_toward(road_input,turn,dt*(7. if turn!=0. else 12.))
-	var road_turn=lerp(road_input,turn,drift_blend)
-	var target_rate=road_turn*rate*(.78+.22*attack+.09*drift_blend+.18*tighten+.79*hairpin*(1.-drift_blend))*lerp(.57,1.,grip_factor)
-	var excess=beta-clamp(beta,-.16-.115*drift_blend,.16+.115*drift_blend)
-	var correction=lerp(1.05,.45,abs(turn))*beta+2.3*excess
-	if abs(turn)<.1: correction*=1.-.94*slide_recovery
-	var sustain=drift_blend*smoothstep(.45,1.,drift_age)*smoothstep(.0,.45,power)
-	if sustain>0.:
-		var steering=turn*slide_turn
-		var drive_rate=course_rate+slide_turn*(.21*steering+.28*(power-.55)+.13+.14*clamp((abs(beta)-.55)/.3,-1.,1.))
-		if steering<0.: drive_rate-=slide_turn*.48
-		var over=beta-clamp(beta,-.65,.65)
-		target_rate=lerp(target_rate,drive_rate-3.*over,sustain)
-		correction*=1.-sustain
-	var response=target_rate-yaw-correction
-	var wanted=lerp(road_turn*limit,-front_flow+lerp(.015,.097,load_factor)*turn+.13*response,blend)
-	steer=move_toward(steer,clamp(wanted,-.615,.615),dt*4.5)
-	if blend>0.:
-		car.apply_torque(Vector3.UP*car.inertia.y*clamp(response*9.,-10.,10.)*blend*grip_factor)
-	var rack=steer
+	steer_car(dt,turn,speed)
+	var limits=[road_limit(hits[2],2),road_limit(hits[3],3)]
 	for i in 2:
-		front_angle[i]=atan(tan(rack)/(1.+(i*2-1)*.85*tan(rack)/2.86))
-	if hand or drift_intent:
-		hold=.33
-	else: hold=max(0.,hold-dt)
-	var exit_load=smoothstep(.09,.36,abs(beta))
-	var pull=1.
-	if gas>0 and not feather and u>=0. and not hand and not back:
-		pull+= (.49 if fast else .34)*smoothstep(1.2,5.5,available_g)*(1.-drift_blend)*(1.-.6*abs(turn))*(1.-exit_load)
-	var limits=[]
-	for i in 2:
-		limits.append(road_limit(hits[2+i],2+i)*pull)
+		var arm=hits[i+2]-car.position-car.basis*CG
+		rear_speed[i]=(v+car.angular_velocity.cross(arm)).dot(f)
+	# Preload the clutch on the free-rev key, or ask for power with Shift.
+	if previous_hand and not hand and speed<1. and rpm>1800. and gas>0.:
+		rev_launch=.8
+	else: rev_launch=max(0.,rev_launch-dt)
+	previous_hand=hand
+	# Do not upshift just because the driven wheels are spinning.
+	var wheel_speed=(rear_spin[0]+rear_spin[1])*.5*TYRE
+	if hand or (gear>0 and abs(wheel_speed-u)>maxf(1.5,.18*abs(u))):
+		hold=.28
+	else: hold=maxf(0.,hold-dt)
 	# Virtual driver: lift, disengage, select, synchronize, feed torque back in.
 	if starter>0.:
 		starter=max(0.,starter-dt)
@@ -1958,13 +1957,16 @@ func _physics_process(dt):
 	if back and gas>0: requested=0
 	if not back or u>.35: reverse_delay=0.
 	elif back: reverse_delay+=dt
-	var stopping=(back and (u>.35 or (gear!=-1 and reverse_delay<.42))) or (gas>0 and u<-.35)
+	var stopping=(back and (u>.35 or (gear!=-1 and reverse_delay<.42))) or (gas>0. and gear<=0 and u<-.35)
+	var crawl=feather and requested==1 and running and not hand and not stopping
+	var brake=float(stopping)
+	if crawl: brake=.16*smoothstep(CRAWL_SPEED+.08,CRAWL_SPEED+1.6,speed)
 	if stopping or not running or standstill: requested=0
 	if hand: clutch=0.
 	var pedal=hand or (abs(u)<2.05 and requested==0) or (gear>1 and stopping and abs(u*GEARS[gear]*FINAL/TYRE)*RPM_FACTOR<1050.)
-	if not running: pedal=true
-	cooldown=max(0.,cooldown-dt)
 	var road_rpm=abs(u*GEARS[gear]*FINAL/TYRE)*RPM_FACTOR
+	if not running or (crawl and brake>.03): pedal=true
+	cooldown=max(0.,cooldown-dt)
 	if hold>0. and shifting>0. and previous_gear>0:
 		if gear==0: gear=previous_gear
 		shifting=0.
@@ -1977,7 +1979,7 @@ func _physics_process(dt):
 		elif requested!=0 and (gear==0 or sign(gear)!=requested):
 			chosen=requested
 		elif gear>0 and not hand and cooldown<=0.:
-			if gear<5 and requested==1 and (road_rpm>(4900. if fast else (3990. if gear==1 else 3400.)) or rpm>6080.):
+			if gear<5 and requested==1 and (road_rpm>(4900. if fast else (3990. if gear==1 else 3400.))):
 				chosen=gear+1
 			elif gear>1 and road_rpm<1450.:
 				chosen=gear-1
@@ -1990,29 +1992,21 @@ func _physics_process(dt):
 				next_gear=chosen
 				shifting=.53
 				cooldown=.95
-	var foot=gas
 	gas=0.
-	if requested!=0 and requested==sign(gear):
-		var error=max(0.,abs((rear_spin[0]+rear_spin[1])*.5*TYRE-u)-.09*abs(u)-.32)
-		var available=limits[0]+limits[1]
-		var crank=available*TYRE/max(.1,abs(GEARS[gear]*FINAL))
-		var capacity=(crank+18.)/(torque_curve(rpm)+18.)
-		var turning=clamp(abs(yaw)*abs(u)/max(1.,available_g),0.,1.)
-		var reserve=clamp(1.-.41*turning-.12*abs(turn)-1.6*abs(rear_flow),.12,1.)
-		var demand=min(1. if fast else (.35 if feather else .93),capacity*reserve*(1.15 if fast else 1.06))
-		var target=4. if gear==-1 else (4.8 if feather else (34. if fast else 18.))
-		gas=clamp(demand-.24*error,0.,1.)*clamp((target-abs(u))*1.12,0.,1.)
-	if foot>0. and not back and drift_intent:
-		var spin=(rear_spin[0]+rear_spin[1])*.5*TYRE-u
-		var allowed=.45+abs(u)*lerp(.19,.065,smoothstep(.22,.55,abs(beta)))
-		gas=clamp((.72 if fast else .65)-.14*(spin-allowed),.09,.91 if fast else .84)
-		gas*=1.-.39*smoothstep(.31,.59,abs(beta))
-		allowed=lerp(allowed,abs(u)*(.12+.14*power),sustain)
-		gas=lerp(gas,clamp(.65-.11*(spin-allowed),.13,.91),sustain)
-		if bite>0.: gas=max(gas,.97)
-		if feather: gas=.16
-	elif foot>0. and u>2. and not back:
-		gas*=1.-.62*exit_load
+	# Clutch torque on take-off. Ordinary driving leaves tyre grip to the road.
+	var power_start=requested==1 and not crawl and (fast or rev_launch>0.)
+	var feed=475. if power_start else lerpf(78.,475.,smoothstep(1.95,2.6,abs(u)))
+	if requested!=0 and requested==sign(gear) and not hand:
+		if gear==-1:
+			gas=.26*clampf((4.-abs(u))*1.12,0.,1.)
+		elif crawl:
+			# Limit clutch torque at idle too, so the crawl starts gently on ice.
+			feed=minf(feed,.78*(limits[0]+limits[1])*TYRE/(GEARS[gear]*FINAL))
+			if not pedal and speed<CRAWL_SPEED+.25 and rpm<maxf(1450.,road_rpm+200.):
+				gas=_crawl_throttle(speed,feed)
+		else:
+			# Direct pedal demand, no target slip angle or target wheelspin.
+			gas=1. if fast else .36
 	if shifting>0.:
 		var before=shifting
 		shifting=max(0.,shifting-dt*1.35)
@@ -2024,20 +2018,21 @@ func _physics_process(dt):
 	for k in 4:
 		if loads[k]<=0.:
 			slip_angle[k]=0.
+			lateral_speed[k]=0.
 			continue
 		var axis=f.rotated(Vector3.UP,front_angle[k] if k<2 else 0.)
 		var wheel_velocity=v+car.angular_velocity.cross(hits[k]-car.position-car.basis*CG)
 		var along=abs(wheel_velocity.dot(axis))
-		var angle=atan2(wheel_velocity.dot(axis.cross(Vector3.UP)),max(1.7,along))
+		lateral_speed[k]=wheel_velocity.dot(axis.cross(Vector3.UP))
+		var angle=atan2(lateral_speed[k],max(1.7,along))
 		slip_angle[k]=lerp(slip_angle[k],angle,1.-exp(-dt*max(3.,along)/(.17 if k<2 else .23)))
 	rev_input=free_rev if standstill and running else 0.
 	if standstill and running:
 		gas=free_rev*(1.-smoothstep(5650.,6350.,rpm))
 	if not running: gas=0.
-	var drive=drivetrain(dt,gas,pedal,stopping,hand,u,limits)
+	var drive=drivetrain(dt,gas,pedal,brake,hand,u,limits,feed)
 	var drag=-v*.45*v.length()
 	car.apply_central_force(drag)
-	var acc=drag.dot(f)/car.mass
 	slip=0.
 	for d in [1,-1]:
 		for i in 2:
@@ -2053,27 +2048,22 @@ func _physics_process(dt):
 			var longitudinal=forward.dot(local_v)
 			var point=car.position+axle
 			var grip=road_limit(point,k)
-			var push=drive[i] if d==-1 else front_tyre(i,longitudinal,dt,stopping)
-			var lateral_scale=1.+(lerp(.42,.72,drift_blend)+.56*tighten+.9*hairpin*(1.-drift_blend))*smoothstep(2.,6.,u)*smoothstep(1.,5.,available_g)
-			if k>=2: lateral_scale*=1.-.22*attack*blend*load_factor
-			var corner=grip*lateral_mu[k]*lateral_scale
+			var push=drive[i] if d==-1 else front_tyre(i,longitudinal,dt,brake)
+			var corner=grip*lateral_mu[k]
 			var rolling=weighted(contact[k],.013,.022,.035,.012)
-			car.apply_force(-forward*loads[k]*(rolling+.215*tighten)*clamp(longitudinal*2.,-1.,1.),axle)
+			car.apply_force(-forward*loads[k]*rolling*clamp(longitudinal*2.,-1.,1.),axle)
 			if d==-1:
 				var spin=abs(rear_spin[i]*TYRE-longitudinal)
-				var scrub=smoothstep(.72,2.95,max(abs(lat),spin*.69))*smoothstep(2.9,5.6,speed)
+				var scrub=smoothstep(.72,2.95,max(abs(lat),spin*.69))*smoothstep(.85,4.,max(speed,spin*.65))
 				mark(i,point,scrub)
 				smoke_power[i]=lerp(smoke_power[i],scrub,1.-exp(-dt*12.))
 				slip=max(slip,spin*.45)
-			if k>=2 and push>0.: push*=1.+sustain*(.35+.23*power)
 			var force=side*corner+forward*push
 			car.apply_force(force,axle)
-			acc+=force.dot(f)/car.mass
 			slip=max(slip,abs(lat))
-	load_acc=lerp(load_acc,acc,dt*9.)
 	abs_timer=.17 if abs_active else max(0.,abs_timer-dt)
-	set_tail(stopping or hand)
-	if soundscape: soundscape.mechanics(self,dt,hand,stopping)
+	set_tail(brake>.01 or hand)
+	if soundscape: soundscape.mechanics(self,dt,hand,brake>.01)
 	for i in 2: wheels[i].rotation.y=front_angle[i]
 	if test:
 		peak_roll=max(peak_roll,abs(car.rotation_degrees.z))
@@ -2152,15 +2142,7 @@ func _process(dt):
 			roll+=clamp(car.angular_velocity.y,-1.5,1.5)*.009
 			optic=optic*Basis(Vector3.BACK,roll)
 		cam.basis=cam.basis.slerp(optic,1.-exp(-3.9*dt))
-	if mirror_cam:
-		var flip=Basis.from_scale(Vector3(1,-1,1))
-		mirror_cam.global_transform=Transform3D(flip*cam.basis*flip,flip*cam.position)
-		mirror_cam.fov=cam.fov
-		mirror_cam.near=cam.near
-	if mirror_cam:
-		var ratio=get_viewport().get_visible_rect().size.aspect()
-		var size_px=Vector2i(roundi(414.*ratio),414)
-		if mirror_cam.get_viewport().size!=size_px: mirror_cam.get_viewport().size=size_px
+	update_mirror_camera()
 	var viewport_size=Vector2(get_viewport().get_visible_rect().size)
 	var screen_motion=(cam.unproject_position(center+lens_velocity*.017)-cam.unproject_position(center))/viewport_size
 	grade.material.set_shader_parameter("sweep",screen_motion.limit_length(.009))
@@ -2206,10 +2188,13 @@ func _process(dt):
 	var g=["N","1","2","3","4","5","R"][gear]
 	dash.text="%s     %d км/ч     %d об/мин     %s" % [g,roundi(v.length()*3.6),roundi(rpm/50.)*50,"ПЕРЕКЛЮЧЕНИЕ" if shifting>0. else ""]
 	dash.modulate=Color("ff8555") if rpm>5900 or not running else Color("e1e4ed")
-	tip.text="L  фары    B  ближний/дальний    E  зажигание    Пробел + W  перегазовка    W  газ    Shift + W  разгон    X  медленно / круче в заносе\nS  тормоз / назад    Пробел  ручник    G  помощь    T  приборы    F  покрытие    M  MiniDV    P  эффекты    N  звук"
-	if drift_intent: dash.text+="   ЗАНОС" if not Input.is_physical_key_pressed(KEY_X) else "   КРУТОЙ ПОВОРОТ"
+	tip.text="L  фары    B  ближний/дальний    E  зажигание    Пробел + W  перегазовка    W  газ    Shift + W  полный газ    Ctrl + W  10 км/ч\nS  тормоз / назад    Пробел  ручник    G  плавный руль    T  приборы    F  покрытие    M  MiniDV    P  эффекты    N  звук"
+	if slip>1.8 and car.linear_velocity.length()>2. and abs(lateral_degrees)>8.:
+		dash.text+="   ЗАНОС"
+	elif slip>1.8 and throttle>.12:
+		dash.text+="   ПРОБУКСОВКА"
 	if timeout>0: tip.text=message
-	if (drift_intent or gauge) and abs(lateral_degrees)>5. and v.length()>3.: dash.text+="   %d°" % roundi(abs(lateral_degrees))
+	if gauge and abs(lateral_degrees)>5. and v.length()>3.: dash.text+="   %d°" % roundi(abs(lateral_degrees))
 	if gauge: dash.text+="   Руль %d°   Газ %d%%" % [roundi(rad_to_deg(steer)),roundi(throttle*100.)]
 	if abs_timer>0: dash.text+="   ABS"
 	if soundscape: soundscape.mix_frame(self,dt,v.length(),flood)

@@ -1,7 +1,8 @@
 config_version=5
 [application]
 config/name="Drive42"
-run/main_scene="res://main.tscn"
+config/version="0.42.0"
+run/main_scene="res://menu/menu.tscn"
 [display]
 window/size/viewport_width=1920
 window/size/viewport_height=1080

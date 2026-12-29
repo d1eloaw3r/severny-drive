@@ -4,7 +4,8 @@ extends Node
 # camera would put even the engine tens of metres away.
 const LOOPS=["idle","pull","mid","high","exhaust","road","water","snow","skid","brake",
 	"traffic","wind","fan","hum"]
-const EVENTS=["start","stop","shift","switch","lever","impact","bump","cart","pass"]
+const EVENTS=["start","stop","shift","switch","lever","bumper","impact","dent","crumple",
+	"bump","cart","pass"]
 var voices={}
 var random=RandomNumberGenerator.new()
 var old_gear=0
@@ -14,6 +15,8 @@ var cranking=false
 var running=false
 var braking=false
 var bump_delay=0.
+var impact_delay=0.
+var last_impact=0.
 var cart_delay=0.
 var pass_delay=0.
 var pass_direction=1.
@@ -74,6 +77,8 @@ func reset_car(game):
 	old_lights=0
 	old_gear=0
 	bump_delay=.5
+	impact_delay=0.
+	last_impact=0.
 	revs=880.
 	load_mix=0.
 
@@ -84,8 +89,21 @@ func hit(id,gain,pitch=1.):
 	p.pitch_scale=pitch
 	p.play()
 
-func impact(speed):
-	hit("impact",.15+.61*smoothstep(1.,11.,speed),random.randf_range(.8,1.05))
+func impact(delta_v):
+	# A glancing scrape loses less velocity than a head-on hit at the same speed.
+	# Suppress rebound chatter, but keep a stronger second contact audible.
+	if delta_v<.42 or (impact_delay>0. and delta_v<last_impact*1.65): return
+	impact_delay=.23
+	last_impact=delta_v
+	bump_delay=.15
+	var pitch=random.randf_range(.94,1.06)
+	var flex=.15+.19*smoothstep(.42,3.8,delta_v)-.13*smoothstep(3.8,8.,delta_v)
+	hit("bumper",flex,pitch)
+	if delta_v>1.15:
+		hit("impact",.47*smoothstep(1.15,6.8,delta_v),pitch*random.randf_range(.96,1.04))
+	if delta_v>2.6:
+		var metal="crumple" if delta_v>=7. else "dent"
+		hit(metal,.46*smoothstep(2.6,9.,delta_v),random.randf_range(.88,1.07))
 
 func cart_hit(other,cart):
 	if cart_delay>0. or other!=get_parent().car: return
@@ -96,6 +114,7 @@ func cart_hit(other,cart):
 
 func mechanics(game,dt,hand,stopping):
 	braking=stopping
+	impact_delay-=dt
 	bump_delay-=dt
 	cart_delay-=dt
 	if game.starter>0. and not cranking:

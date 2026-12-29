@@ -7,6 +7,27 @@ Mercedes Class G 500 — DMI — https://downloadfree3d.com/3d-models/vehicles/c
 Converted from LWO, simplified geometry and replaced materials. Private use only. See cars/G500-readme.txt.
 VAZ 2107 — angry godot — https://downloadfree3d.com/3d-models/vehicles/car/vaz-2107-2/ — optimized maps, simplified interior, modified trim. Local prototype only.
 
+Story prologue — winter road
+Snowy Spruce and Snowy Pine — tevy — CC0
+https://tevy.dev/models/snowy-spruce
+https://tevy.dev/models/snowy-pine
+LOD 1 and 2, unpacked for runtime GLB loading, custom snow and lighting shaders.
+Asphalt Snow — eye-candy.xyz / Poly Haven — CC0
+https://polyhaven.com/a/asphalt_snow
+Diffuse, OpenGL normal and roughness maps (1K).
+https://creativecommons.org/publicdomain/zero/1.0/
+Old Car - VAZ 2107 — Arkady Gribachev (prephonat) — CC BY 4.0
+https://sketchfab.com/3d-models/old-car-vaz-2107-91270dab9d1a47c7ba7ffaaf8c8b0beb
+https://creativecommons.org/licenses/by/4.0/
+Former passenger-view model (lada2107.glb). Adapted shell, seats, hood and custom dash.
+Current cockpit (classic.glb) — VAZ 2107, source archive vaz-2107.zip, OBJ and texture maps.
+https://downloadfree3d.com/3d-models/vehicles/car/vaz-2107/
+Personal educational use only. Local preview, replace before distribution.
+Interior, hood, front doors and steering assembly extracted. Trim, instrument backlighting,
+mirror, animated wipers and cabin lighting adapted for the passenger view.
+Story radio — Смысловые Галлюцинации, «Вечно молодой». Excerpt from user-provided recording.
+Filtered for cabin playback. Local use only, excluded from Git.
+
 Drive 42 audio. Edited, filtered, re-pitched, layered and looped from these Freesound recordings.
 Licenses below apply to the individual recordings. Other sound layers are synthesized.
 
@@ -46,6 +67,18 @@ Freesound - Metal Hit 2  by dslrguide
 https://freesound.org/people/dslrguide/sounds/321482/
 http://creativecommons.org/publicdomain/zero/1.0/
 
-Freesound - Collision by qubodup
-https://freesound.org/people/qubodup/sounds/332058/
-http://creativecommons.org/publicdomain/zero/1.0/
+Body impacts (edited, re-pitched, filtered and layered, CC0 1.0)
+https://creativecommons.org/publicdomain/zero/1.0/
+
+Hood Impact by LPA134
+https://freesound.org/people/LPA134/sounds/329516/
+
+car hood close by soundman9826
+https://freesound.org/people/soundman9826/sounds/410134/
+
+Car_hood-Slam-hollow-metallic.aif by nmscher
+https://freesound.org/people/nmscher/sounds/86236/
+
+S37-14 Two cars crash foley and S36-09 Metal foley for car crash by craigsmith
+https://freesound.org/people/craigsmith/sounds/675466/
+https://freesound.org/people/craigsmith/sounds/675475/
